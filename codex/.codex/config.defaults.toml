@@ -17,6 +17,7 @@ theme = "rose-pine-dawn-soft-diff"
 status_line_use_colors = true
 session_picker_view = "dense"
 vim_mode_default = true
+show_tooltips = false
 
 [tui.model_availability_nux]
 "gpt-5.5" = 4

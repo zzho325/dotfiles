@@ -2,11 +2,6 @@
 local M = {}
 
 function M.setup()
-	local util_ok, util = pcall(require, "lspconfig.util")
-	if not util_ok then
-		util = require("lspconfig.util") -- let the error be visible if lspconfig isn't available
-	end
-
 	-- common on_attach: format on save
 	local on_attach = function(client, bufnr)
 		if client.supports_method and client.supports_method("textDocument/formatting") then
@@ -38,126 +33,109 @@ function M.setup()
 		vim.notify("mason-lspconfig not installed — LSP setup aborted", vim.log.levels.WARN)
 		return
 	end
-	local lspconfig_ok, lspconfig = pcall(require, "lspconfig")
-	if not lspconfig_ok then
-		vim.notify("nvim-lspconfig not installed — LSP setup aborted", vim.log.levels.WARN)
-		return
-	end
-
 	-- ensure these servers are installed via mason
 	mason.setup()
 	mason_lspconfig.setup({
 		ensure_installed = { "rust_analyzer", "gopls", "ts_ls", "eslint", "lua_ls" },
-		automatic_installation = false,
-		handlers = {
-			-- default handler
-			function(server_name)
-				lspconfig[server_name].setup({
-					on_attach = on_attach,
-					capabilities = capabilities,
-				})
-			end,
+		automatic_enable = false,
+	})
 
-			-- rust_analyzer
-			["rust_analyzer"] = function()
-				lspconfig.rust_analyzer.setup({
-					on_attach = on_attach,
-					capabilities = capabilities,
-					cmd = { "rust-analyzer" },
-					filetypes = { "rust" },
-					root_dir = util.root_pattern("Cargo.toml", ".git"),
-					settings = {
-						["rust-analyzer"] = {
-							cargo = { allFeatures = true },
-							checkOnSave = { command = "clippy" },
-						},
-					},
-				})
-			end,
+	vim.lsp.config("*", {
+		on_attach = on_attach,
+		capabilities = capabilities,
+	})
 
-			-- gopls
-			["gopls"] = function()
-				lspconfig.gopls.setup({
-					on_attach = on_attach,
-					capabilities = capabilities,
-					cmd = { "gopls" },
-					cmd_env = {
-						GOFLAGS = "-mod=readonly",
-					},
-					filetypes = { "go", "gomod", "gowork", "gotmpl" },
-					root_dir = util.root_pattern("go.work", "go.mod", ".git"),
-					settings = {
-						gopls = {
-							gofumpt = true,
-							usePlaceholders = true,
-							staticcheck = true,
-						},
-					},
-				})
-			end,
-
-			-- ts_ls
-			["ts_ls"] = function()
-				lspconfig.ts_ls.setup({
-					on_attach = on_attach,
-					capabilities = capabilities,
-					cmd = { "typescript-language-server", "--stdio" },
-					filetypes = {
-						"javascript", "javascriptreact",
-						"typescript", "typescriptreact",
-					},
-					root_dir = util.root_pattern(
-						"package.json", "tsconfig.json", ".git"
-					),
-				})
-			end,
-
-			-- eslint
-			["eslint"] = function()
-				lspconfig.eslint.setup({
-					on_attach = on_attach,
-					capabilities = capabilities,
-					cmd = { "vscode-eslint-language-server", "--stdio" },
-					filetypes = {
-						"javascript", "javascriptreact",
-						"typescript", "typescriptreact",
-					},
-					root_dir = util.root_pattern(
-						".eslintrc.js", ".eslintrc.json",
-						"package.json", ".git"
-					),
-					settings = {
-						eslint = {
-							workingDirectory = { mode = "auto" },
-							format = { enable = false },
-						},
-					},
-				})
-			end,
-
-			-- lua_ls
-			["lua_ls"] = function()
-				lspconfig.lua_ls.setup({
-					on_attach = on_attach,
-					capabilities = capabilities,
-					cmd = { "lua-language-server" },
-					filetypes = { "lua" },
-					root_dir = util.root_pattern(".git", ".config", "lua"),
-					settings = {
-						Lua = {
-							format = { enable = true },
-							diagnostics = {
-								enable = true,
-								globals = { "vim" },
-							},
-							workspace = { checkThirdParty = false },
-							telemetry = { enable = false },
-						},
-					},
-				})
-			end,
+	vim.lsp.config("rust_analyzer", {
+		cmd = { "rust-analyzer" },
+		filetypes = { "rust" },
+		root_markers = { "Cargo.toml", ".git" },
+		settings = {
+			["rust-analyzer"] = {
+				cargo = { allFeatures = true },
+				checkOnSave = { command = "clippy" },
+			},
 		},
 	})
+
+	vim.lsp.config("gopls", {
+		cmd = { "gopls", "-remote=auto" },
+		cmd_env = {
+			GOFLAGS = "-mod=readonly",
+			GOMEMLIMIT = "6GiB",
+		},
+		filetypes = { "go", "gomod", "gowork", "gotmpl" },
+		root_dir = function(bufnr, on_dir)
+			if vim.bo[bufnr].buftype ~= "" then
+				return
+			end
+
+			local filename = vim.api.nvim_buf_get_name(bufnr)
+			if filename == "" then
+				return
+			end
+
+			local root = vim.fs.root(
+				vim.fs.abspath(filename),
+				{ "go.work", "go.mod", ".git" }
+			)
+			if root then
+				on_dir(root)
+			end
+		end,
+		settings = {
+			gopls = {
+				gofumpt = true,
+				staticcheck = true,
+				usePlaceholders = true,
+			},
+		},
+	})
+
+	vim.lsp.config("ts_ls", {
+		cmd = { "typescript-language-server", "--stdio" },
+		filetypes = {
+			"javascript", "javascriptreact",
+			"typescript", "typescriptreact",
+		},
+		root_markers = { "package.json", "tsconfig.json", ".git" },
+	})
+
+	vim.lsp.config("eslint", {
+		cmd = { "vscode-eslint-language-server", "--stdio" },
+		filetypes = {
+			"javascript", "javascriptreact",
+			"typescript", "typescriptreact",
+		},
+		root_markers = {
+			{ ".eslintrc.js", ".eslintrc.json", "package.json" },
+			".git",
+		},
+		settings = {
+			eslint = {
+				workingDirectory = { mode = "auto" },
+				format = { enable = false },
+			},
+		},
+	})
+
+	vim.lsp.config("lua_ls", {
+		cmd = { "lua-language-server" },
+		filetypes = { "lua" },
+		root_markers = { ".git", ".config", "lua" },
+		settings = {
+			Lua = {
+				format = { enable = true },
+				diagnostics = {
+					enable = true,
+					globals = { "vim" },
+				},
+				workspace = { checkThirdParty = false },
+				telemetry = { enable = false },
+			},
+		},
+	})
+
+	vim.lsp.enable({ "rust_analyzer", "gopls", "ts_ls", "eslint", "lua_ls" })
 
 	-- FileType-specific options (preserve your tab/shiftwidth rules)
 	vim.api.nvim_create_autocmd("FileType", {

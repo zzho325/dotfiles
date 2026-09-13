@@ -99,13 +99,21 @@ pub fn tasks_dir() -> PathBuf {
     dirs::home_dir().unwrap_or_default().join("tasks")
 }
 
+pub fn is_task_markdown(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "md")
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| !name.starts_with('.'))
+}
+
 pub fn load_task_names(dir: &Path) -> Vec<String> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut names: Vec<_> = entries
         .flatten()
-        .filter(|e| e.path().extension().is_some_and(|ext| ext == "md"))
+        .filter(|e| is_task_markdown(&e.path()))
         .filter_map(|e| {
             e.path()
                 .file_stem()
@@ -353,15 +361,24 @@ fn worktree_activity_in(
     worktree: &str,
     stale_secs: u64,
 ) -> AgentActivity {
+    worktree_activity_snapshot_in(dir, worktree, stale_secs).0
+}
+
+fn worktree_activity_snapshot_in(
+    dir: &Path,
+    worktree: &str,
+    stale_secs: u64,
+) -> (AgentActivity, Option<u64>) {
     if worktree.is_empty() {
-        return AgentActivity::Unknown;
+        return (AgentActivity::Unknown, None);
     }
     let Ok(entries) = fs::read_dir(dir) else {
-        return AgentActivity::Unknown;
+        return (AgentActivity::Unknown, None);
     };
     let now = SystemTime::now();
     let mut saw_ready = false;
     let mut saw_unknown = false;
+    let mut ready_at = None;
     for entry in entries.flatten() {
         let Ok(meta) = entry.metadata() else { continue; };
         let Ok(modified) = meta.modified() else { continue; };
@@ -377,9 +394,16 @@ fn worktree_activity_in(
             .map(|d| d.as_secs())
             .unwrap_or(0);
         match parsed["state"].as_str() {
-            Some("ready") => saw_ready = true,
+            Some("ready") => {
+                saw_ready = true;
+                let mtime = modified
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .ok()
+                    .map(|d| d.as_secs());
+                ready_at = ready_at.max(parsed["updated_at"].as_u64().or(mtime));
+            }
             Some("working") | None if age < stale_secs => {
-                return AgentActivity::Working;
+                return (AgentActivity::Working, None);
             }
             Some("working") | None => {}
             _ if age < stale_secs => saw_unknown = true,
@@ -388,9 +412,9 @@ fn worktree_activity_in(
     }
 
     if saw_ready && !saw_unknown {
-        AgentActivity::Ready
+        (AgentActivity::Ready, ready_at)
     } else {
-        AgentActivity::Unknown
+        (AgentActivity::Unknown, None)
     }
 }
 
@@ -788,7 +812,7 @@ pub fn reconcile_prs() {
 
     let output = Command::new("gh")
         .args([
-            "pr", "list", "--author", "@me", "--state", "open",
+            "pr", "list", "--state", "open", "--limit", "1000",
             "--json", "number,headRefName",
         ])
         .current_dir(&repo_dir)
@@ -806,10 +830,12 @@ pub fn reconcile_prs() {
     };
 
     let mut branch_to_prs: HashMap<String, Vec<u32>> = HashMap::new();
+    let mut open_pr_numbers = HashSet::new();
     for pr in &prs {
         let branch = pr["headRefName"].as_str().unwrap_or("");
         let number = pr["number"].as_u64().unwrap_or(0) as u32;
         if !branch.is_empty() && number > 0 {
+            open_pr_numbers.insert(number);
             branch_to_prs
                 .entry(branch.to_string())
                 .or_default()
@@ -874,42 +900,45 @@ pub fn reconcile_prs() {
         discovered.sort();
         discovered.dedup();
 
-        let current: Vec<u32> =
-            record.links.prs.iter().map(|p| p.number).collect();
-        if current == discovered {
+        let reconciled = reconciled_prs(
+            &record.links.prs,
+            &discovered,
+            &open_pr_numbers,
+        );
+        let current: Vec<_> = record.links.prs.iter().map(|pr| pr.number).collect();
+        let expected: Vec<_> = reconciled.iter().map(|pr| pr.number).collect();
+        if current == expected {
             continue;
         }
-        update_record_prs(&store, record.slug.clone(), &discovered);
+        store.update_record_by_slug(&record.slug, |record| {
+            record.links.prs = reconciled.clone();
+            record.updated_at = cache::now_epoch();
+        });
     }
 }
 
-/// Rewrite `record.links.prs` to reflect the discovered numbers,
-/// preserving Manual-sourced links.
-fn update_record_prs(store: &Store, slug: String, discovered: &[u32]) {
-    store.update_record_by_slug(&slug, |record| {
-        let manual: Vec<PrLink> = record
-            .links
-            .prs
-            .iter()
-            .filter(|p| p.source == LinkSource::Manual)
-            .cloned()
-            .collect();
-        let mut new_prs: Vec<PrLink> = discovered
-            .iter()
-            .map(|&n| PrLink {
-                number: n,
-                source: LinkSource::BranchDiscovery,
-                ..Default::default()
-            })
-            .collect();
-        for m in manual {
-            if !new_prs.iter().any(|p| p.number == m.number) {
-                new_prs.push(m);
-            }
+fn reconciled_prs(
+    current: &[PrLink],
+    discovered: &[u32],
+    open_pr_numbers: &HashSet<u32>,
+) -> Vec<PrLink> {
+    let mut prs: Vec<_> = discovered
+        .iter()
+        .map(|&number| PrLink {
+            number,
+            source: LinkSource::BranchDiscovery,
+            ..Default::default()
+        })
+        .collect();
+    for manual in current.iter().filter(|pr| {
+        pr.source == LinkSource::Manual
+            && open_pr_numbers.contains(&pr.number)
+    }) {
+        if !prs.iter().any(|pr| pr.number == manual.number) {
+            prs.push(manual.clone());
         }
-        record.links.prs = new_prs;
-        record.updated_at = cache::now_epoch();
-    });
+    }
+    prs
 }
 
 /// Try `git worktree remove --force`. Close is already an explicit cleanup
@@ -950,6 +979,19 @@ pub fn remove_worktree(path: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::store::{self, DesiredState, TaskRecord, TmuxInfo, WorktreeInfo};
+
+    #[test]
+    fn load_task_names_ignores_hidden_markdown_files() {
+        let dir = std::env::temp_dir().join("orch-test-load-task-names");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("foo.md"), "# Foo\n").unwrap();
+        fs::write(dir.join(".new_summary.md"), "# Summary\n").unwrap();
+
+        assert_eq!(load_task_names(&dir), vec!["foo"]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn record_with(session: &str, worktree: &str) -> TaskRecord {
         TaskRecord {
@@ -1139,7 +1181,9 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(10));
         fs::write(
             &ready_status,
-            format!(r#"{{"state": "ready", "cwd": "{wt}"}}"#),
+            format!(
+                r#"{{"state": "ready", "cwd": "{wt}", "updated_at": 10}}"#,
+            ),
         )
         .unwrap();
 
@@ -1148,13 +1192,19 @@ mod tests {
             AgentActivity::Working,
         );
         assert_eq!(
+            worktree_activity_snapshot_in(&dir, wt, 60).1,
+            None,
+        );
+        assert_eq!(
             worktree_activity_in(&dir, "/tmp/other", 60),
             AgentActivity::Unknown,
         );
 
         fs::write(
             &working_status,
-            format!(r#"{{"state": "ready", "cwd": "{wt}"}}"#),
+            format!(
+                r#"{{"state": "ready", "cwd": "{wt}", "updated_at": 20}}"#,
+            ),
         )
         .unwrap();
         assert_eq!(
@@ -1164,6 +1214,10 @@ mod tests {
         assert_eq!(
             worktree_activity_in(&dir, wt, 0),
             AgentActivity::Ready,
+        );
+        assert_eq!(
+            worktree_activity_snapshot_in(&dir, wt, 60).1,
+            Some(20),
         );
 
         let _ = fs::remove_dir_all(&dir);
@@ -1215,52 +1269,43 @@ mod tests {
     }
 
     #[test]
-    fn update_record_prs_preserves_manual_links() {
-        // Set up an isolated store with one open record.
-        let root = std::env::temp_dir()
-            .join("orch-test-update-record-prs")
-            .join(".orch");
-        let _ = fs::remove_dir_all(&root);
-        let store = Store::at(root.clone());
-        let mut registry = store::Registry::new();
-        let id = registry.allocate_id();
-        registry.open_order = vec![id];
-        store.save_registry(&registry);
-
-        let initial = TaskRecord {
-            id,
-            slug: "demo".into(),
-            links: store::Links {
-                prs: vec![
-                    PrLink {
-                        number: 100,
-                        source: LinkSource::Manual,
-                        ..Default::default()
-                    },
-                    PrLink {
-                        number: 200,
-                        source: LinkSource::BranchDiscovery,
-                        ..Default::default()
-                    },
-                ],
+    fn reconciled_prs_preserves_open_manual_links() {
+        let current = vec![
+            PrLink {
+                number: 100,
+                source: LinkSource::Manual,
                 ..Default::default()
             },
+            PrLink {
+                number: 101,
+                source: LinkSource::Manual,
+                ..Default::default()
+            },
+            PrLink {
+                number: 200,
+                source: LinkSource::BranchDiscovery,
+                ..Default::default()
+            },
+        ];
+        let open_pr_numbers = HashSet::from([100, 300, 400]);
+        let prs = reconciled_prs(&current, &[300, 400], &open_pr_numbers);
+
+        let nums: Vec<_> = prs.iter().map(|pr| pr.number).collect();
+        assert_eq!(nums, vec![300, 400, 100]);
+    }
+
+    #[test]
+    fn reconciled_prs_keeps_manual_only_links_stable() {
+        let current = vec![PrLink {
+            number: 100,
+            source: LinkSource::Manual,
             ..Default::default()
-        };
-        store.save_record(&initial);
+        }];
 
-        // Reconciliation finds 300 + 400; 200 (BranchDiscovery) drops,
-        // 100 (Manual) is preserved.
-        update_record_prs(&store, "demo".into(), &[300, 400]);
-
-        let updated = store.load_record_by_slug("demo").unwrap();
-        let nums: Vec<u32> = updated.links.prs.iter().map(|p| p.number).collect();
-        assert!(nums.contains(&100), "manual 100 retained");
-        assert!(nums.contains(&300), "discovered 300 added");
-        assert!(nums.contains(&400), "discovered 400 added");
-        assert!(!nums.contains(&200), "discovery-sourced 200 dropped");
-
-        let _ = fs::remove_dir_all(&root);
+        assert_eq!(
+            reconciled_prs(&current, &[], &HashSet::from([100])),
+            current,
+        );
     }
 
     #[test]

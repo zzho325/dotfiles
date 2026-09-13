@@ -2,6 +2,7 @@ require "ash.clipboard"
 require "ash.options"
 require "ash.keymaps"
 require "ash.plugins"
+require("diffview").setup({ use_icons = false })
 require "ash.cmp"
 require "ash.auto-dark-mode"
 require "ash.nvim-tree"

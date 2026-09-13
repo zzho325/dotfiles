@@ -109,7 +109,7 @@
       "Skill(design:design)"
     ],
     "deny": [],
-    "defaultMode": "bypassPermissions"
+    "defaultMode": "auto"
   },
   "model": "opus[1m]",
   "hooks": {
@@ -189,5 +189,6 @@
   "editorMode": "vim",
   "autoCompactEnabled": false,
   "terminalProgressBarEnabled": false,
+  "agentPushNotifEnabled": true,
   "voiceEnabled": true
 }

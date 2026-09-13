@@ -85,7 +85,8 @@ use notify_debouncer_mini::{new_debouncer, notify::RecursiveMode};
 use std::os::unix::process::CommandExt;
 
 const SCAN_MSG: &str = "[scan]";
-const POLL_INTERVAL: Duration = Duration::from_secs(5 * 60);
+const PR_RECONCILE_INTERVAL: Duration = Duration::from_secs(5 * 60);
+const GUIDANCE_POLL_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const ORCHESTRATOR_RUN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 // CLI
@@ -523,8 +524,7 @@ fn wait_child_with_timeout(
     }
 }
 
-// Tmux helpers — used by daemon for activity polling and by legacy
-// status/jump commands.
+// Tmux helpers — used by legacy status/jump commands.
 
 /// Check if a tmux session exists, matching numbered prefixes
 /// (e.g. "task-foo" matches "3-task-foo").
@@ -549,39 +549,12 @@ fn tmux(args: &[&str]) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// Get last-activity epoch for each worker tmux session.
-/// Accepts both `task-*` and numbered `N-task-*` session names.
-fn session_activity() -> HashMap<String, u64> {
-    let output = Command::new("tmux")
-        .args(["list-sessions", "-F", "#{session_name} #{session_activity}"])
-        .stderr(Stdio::null())
-        .output()
-        .ok();
-    let Some(output) = output.filter(|o| o.status.success()) else {
-        return HashMap::new();
-    };
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| {
-            let (name, epoch) = line.split_once(' ')?;
-            if !state::strip_numeric_prefix(name).starts_with("task-") {
-                return None;
-            }
-            Some((name.to_string(), epoch.parse::<u64>().ok()?))
-        })
-        .collect()
-}
-
 // Task helpers — used by daemon to detect new task files.
 
 fn known_tasks(dir: &Path) -> HashSet<String> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return HashSet::new();
-    };
-    entries
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|ext| ext == "md"))
-        .filter_map(|e| e.file_name().into_string().ok())
+    state::load_task_names(dir)
+        .into_iter()
+        .map(|name| format!("{name}.md"))
         .collect()
 }
 
@@ -1063,6 +1036,13 @@ fn parse_busy_input(json: &str) -> Option<(String, String)> {
     Some((session_id, cwd))
 }
 
+fn activity_marker_id(session_id: &str, tmux_pane: Option<&str>) -> String {
+    let Some(pane) = tmux_pane.filter(|pane| !pane.is_empty()) else {
+        return session_id.to_string();
+    };
+    format!("tmux-pane-{}", pane.trim_start_matches('%'))
+}
+
 fn write_activity_status(
     activity_dir: &Path,
     session_id: &str,
@@ -1113,11 +1093,13 @@ fn cmd_busy_start() {
         }
         return;
     };
+    let tmux_pane = std::env::var("TMUX_PANE").ok();
+    let marker_id = activity_marker_id(&session_id, tmux_pane.as_deref());
     let dir = state::activity_dir();
-    if !write_activity_status(&dir, &session_id, &cwd, "working") && busy_debug() {
+    if !write_activity_status(&dir, &marker_id, &cwd, "working") && busy_debug() {
         eprintln!(
             "[orch busy start] atomic_write failed: {}",
-            dir.join(&session_id).display(),
+            dir.join(&marker_id).display(),
         );
     }
 }
@@ -1133,11 +1115,13 @@ fn cmd_busy_stop() {
         }
         return;
     };
+    let tmux_pane = std::env::var("TMUX_PANE").ok();
+    let marker_id = activity_marker_id(&session_id, tmux_pane.as_deref());
     let dir = state::activity_dir();
-    if !write_activity_status(&dir, &session_id, &cwd, "ready") && busy_debug() {
+    if !write_activity_status(&dir, &marker_id, &cwd, "ready") && busy_debug() {
         eprintln!(
             "[orch busy stop] atomic_write failed: {}",
-            dir.join(&session_id).display(),
+            dir.join(&marker_id).display(),
         );
     }
 }
@@ -1636,9 +1620,9 @@ fn normalized_epoch_secs(epoch: u64) -> u64 {
 // Guidance review — propose AGENTS.md updates from recent agent sessions.
 
 const GUIDANCE_LOOKBACK_SECS: u64 = 14 * 24 * 3600;
-const GUIDANCE_MIN_INTERVAL_SECS: u64 = 30 * 60;
+const GUIDANCE_MIN_INTERVAL_SECS: u64 = 6 * 60 * 60;
 const GUIDANCE_STALE_RUN_SECS: u64 = 60 * 60;
-const GUIDANCE_MAX_EXCERPTS: usize = 80;
+const GUIDANCE_MAX_EXCERPTS: usize = 40;
 const GUIDANCE_MAX_EVIDENCE_CHARS: usize = 800;
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -1799,15 +1783,8 @@ fn truncate_evidence(text: &str) -> String {
 }
 
 fn guidance_excerpts(events: &[GuidanceEvent]) -> Vec<GuidanceEvent> {
-    events
-        .iter()
-        .rev()
-        .take(GUIDANCE_MAX_EXCERPTS)
-        .cloned()
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect()
+    let start = events.len().saturating_sub(GUIDANCE_MAX_EXCERPTS);
+    events[start..].to_vec()
 }
 
 fn guidance_markdown_names(dir: &Path) -> Vec<String> {
@@ -1895,7 +1872,7 @@ fn prepare_guidance_review(now: u64) -> Option<String> {
         return None;
     }
 
-    let state_value = load_guidance_state();
+    let mut state_value = load_guidance_state();
     if !guidance_batch_window_elapsed(&state_value, now) {
         return None;
     }
@@ -1933,7 +1910,11 @@ fn prepare_guidance_review(now: u64) -> Option<String> {
         excerpt_count: excerpts.len(),
         exit_code: None,
     };
-    save_guidance_run_meta(&meta).then_some(id)
+    if !save_guidance_run_meta(&meta) {
+        return None;
+    }
+    state_value.last_scan_at = state_value.last_scan_at.max(max_ts);
+    save_guidance_state(&state_value).then_some(id)
 }
 
 fn guidance_prompt(id: &str) -> String {
@@ -2050,12 +2031,7 @@ fn cmd_guidance_run(id: &str) {
     });
 
     let (status_name, exit_code) = match status {
-        Ok(status) if status.success() => {
-            let mut state_value = load_guidance_state();
-            state_value.last_scan_at = state_value.last_scan_at.max(meta.max_history_ts);
-            save_guidance_state(&state_value);
-            ("done", status.code().unwrap_or(0))
-        }
+        Ok(status) if status.success() => ("done", status.code().unwrap_or(0)),
         Ok(status) => ("failed", status.code().unwrap_or(-1)),
         Err(e) => {
             eprintln!("[guidance] failed to run agent: {e}");
@@ -2665,9 +2641,13 @@ fn spawn_pr_loop() {
     use std::thread;
     thread::spawn(|| {
         let pr_cache = gh::PrCache::new();
+        let mut next_reconcile = Instant::now();
         loop {
-            // Reconcile: add new PRs, remove merged/closed
-            state::reconcile_prs();
+            let now = Instant::now();
+            if now >= next_reconcile {
+                state::reconcile_prs();
+                next_reconcile = now + PR_RECONCILE_INTERVAL;
+            }
 
             // Fetch PR data for all tracked PRs
             let store = store::Store::default();
@@ -2729,8 +2709,6 @@ fn cmd_daemon() {
 
     state::ensure_state_files();
     state::sweep_stale_activity(state::busy_stale_secs());
-    eprintln!("[orch] reconciling PRs...");
-    state::reconcile_prs();
 
     // Start background cache loops
     spawn_status_loop();
@@ -2738,17 +2716,11 @@ fn cmd_daemon() {
 
     eprintln!("[orch] daemon started, watching {}", dir.display());
 
-    // Fold pending inbox messages into the initial scan
-    let mut startup_msg = String::new();
+    // Deliver messages that arrived while the daemon was stopped.
     if let Some(msgs) = drain_inbox() {
-        startup_msg.push_str("[message] ");
-        startup_msg.push_str(&msgs);
-        startup_msg.push_str("\n\n");
+        run_orchestrator(&format!("[message] {msgs}"));
+        spawn_guidance_review();
     }
-    startup_msg.push_str(SCAN_MSG);
-    eprintln!("[orch] running initial scan...");
-    run_orchestrator(&startup_msg);
-    spawn_guidance_review();
 
     let mut tasks = known_tasks(&dir);
     let (tx, rx) = mpsc::channel();
@@ -2759,12 +2731,11 @@ fn cmd_daemon() {
         .watch(&dir, RecursiveMode::Recursive)
         .expect("failed to watch ~/tasks");
 
-    let mut last_activity = session_activity();
-    let mut next_poll = Instant::now() + POLL_INTERVAL;
-    eprintln!("[orch] watching for changes (activity poll every 5m)...");
+    let mut next_guidance_poll = Instant::now() + GUIDANCE_POLL_INTERVAL;
+    eprintln!("[orch] watching for changes (PR reconcile every 5m, guidance check every 1h)...",);
 
     loop {
-        let timeout = next_poll.saturating_duration_since(Instant::now());
+        let timeout = next_guidance_poll.saturating_duration_since(Instant::now());
         match rx.recv_timeout(timeout) {
             Ok(Ok(events)) => {
                 // Check for inbox messages triggered by file events
@@ -2791,38 +2762,18 @@ fn cmd_daemon() {
                     parts.push(format!("[new-task] {task}"));
                 }
                 if !parts.is_empty() {
-                    last_activity = session_activity();
                     run_orchestrator(&parts.join("\n\n"));
                     spawn_guidance_review();
                 }
             }
             Ok(Err(e)) => eprintln!("[orch] watch error: {e:?}"),
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                next_poll = Instant::now() + POLL_INTERVAL;
-
-                // Reconcile PRs on each poll
-                state::reconcile_prs();
-
-                // Poll tmux activity — trigger scan for sessions
-                // that have new output since last check
-                let current = session_activity();
-                let changed: Vec<_> = current
-                    .iter()
-                    .filter(|(name, epoch)| {
-                        last_activity
-                            .get(name.as_str())
-                            .map_or(true, |prev| *epoch > prev)
-                    })
-                    .map(|(name, _)| name.clone())
-                    .collect();
-                last_activity = current;
-
-                if !changed.is_empty() {
-                    let list = changed.join(", ");
-                    eprintln!("[orch] activity in: {list}");
-                    run_orchestrator(&format!("[scan] {list}"));
-                    spawn_guidance_review();
+                let now = Instant::now();
+                if now < next_guidance_poll {
+                    continue;
                 }
+                next_guidance_poll = now + GUIDANCE_POLL_INTERVAL;
+                spawn_guidance_review();
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
@@ -3027,6 +2978,15 @@ mod tests {
     }
 
     #[test]
+    fn activity_marker_id_uses_tmux_pane() {
+        assert_eq!(
+            activity_marker_id("session-1", Some("%42")),
+            "tmux-pane-42",
+        );
+        assert_eq!(activity_marker_id("session-1", None), "session-1");
+    }
+
+    #[test]
     fn remote_review_prompt_is_review_only() {
         let meta = ReviewMeta {
             id: "review-1".to_string(),
@@ -3090,11 +3050,11 @@ mod tests {
     }
 
     #[test]
-    fn guidance_batch_window_waits_thirty_minutes() {
+    fn guidance_batch_window_waits_six_hours() {
         let state_value = GuidanceState { last_scan_at: 1000 };
 
-        assert!(!guidance_batch_window_elapsed(&state_value, 2799));
-        assert!(guidance_batch_window_elapsed(&state_value, 2800));
+        assert!(!guidance_batch_window_elapsed(&state_value, 22599));
+        assert!(guidance_batch_window_elapsed(&state_value, 22600));
         assert!(guidance_batch_window_elapsed(
             &GuidanceState::default(),
             1000

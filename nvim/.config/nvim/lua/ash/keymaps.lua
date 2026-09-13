@@ -66,7 +66,7 @@ keymap("x", "<A-k>", ":move '<-2<CR>gv-gv", opts)
 keymap("n", "<leader>y", '"+y', opts)
 keymap("v", "<leader>y", '"+y', opts)
 keymap( 'v', '<Leader>cp',
-  [[:<C-u>let @+ = expand('%:.') . '(' . line("'<") . '-' . line("'>") . ')' <CR>:echo "Path with lines copied!"<CR>]],
+  [[:<C-u>let @+ = expand('%:.') . '(' . line("'<") . '-' . line("'>") . ')'<CR>]],
   opts
 )
 
@@ -142,8 +142,6 @@ if ok then
 	keymap("n", "<leader>gc", fzf.git_stash, { desc = "fzf git stash" })
 
 	-- jj: open DiffviewOpen for a change using git's X^! (= X^..X) shorthand.
-	local jj_dv_rev = nil
-	local jj_dv_root = nil
 	local function jj_root()
 		local start = vim.fn.getcwd()
 		local bufname = vim.api.nvim_buf_get_name(0)
@@ -173,37 +171,41 @@ if ok then
 		if commit and commit ~= "" then
 			vim.cmd("lcd " .. vim.fn.fnameescape(root))
 			vim.cmd("DiffviewOpen " .. commit .. "^!")
-			jj_dv_rev = rev
-			jj_dv_root = root
 		else
 			vim.notify("jj_diffview: could not resolve " .. rev, vim.log.levels.ERROR)
 		end
 	end
 
-	-- Extract change ID (first field) from fzf selection.
-	local function jj_change_id(selected)
+	-- Extract commit ID (first field) from fzf selection.
+	local function jj_commit_id(selected)
 		return selected[1]:match("^(%S+)")
 	end
 
-	-- jj stack: first field is the change id, used by preview/actions.
+	-- jj stack: first field is the commit ID, used by preview/actions but hidden in FZF.
 	local function jj_stack_cmd(root)
 		return jj_cmd(root, "jj log -r 'main@origin..@' --no-graph"
-			.. [[ -T 'change_id.shortest() ++ "  "]]
+			.. [[ -T 'commit_id ++ " " ++ change_id.shortest() ++ "  "]]
 			.. [[ ++ if(local_bookmarks, local_bookmarks.map(|b| b.name()).join(" ") ++ " ", "")]]
 			.. [[ ++ if(description, description.first_line(), "(no description " ++ change_id.shortest() ++ ")")]]
 			.. [[ ++ "\n"']])
 	end
 	local jj_stack_fzf = {
 		["--preview-window"] = "right,70%",
+		["--with-nth"] = "2..",
 	}
 
 	keymap("n", "<leader>jr", function()
-		if not jj_dv_rev then return end
-		local buf = vim.api.nvim_get_current_buf()
-		local ft = vim.bo[buf].filetype
-		if not ft:match("^Diffview") then return end
+		local view = require("diffview.lib").get_current_view()
+		if not view or not view.rev_arg then return end
+		local commit = view.rev_arg:match("^([0-9a-f]+)%^!$")
+		if not commit then return end
+		local root = view.adapter.ctx.toplevel
+		local change = vim.fn.systemlist(
+			jj_cmd(root, "jj log -r '" .. commit .. "' --no-graph -T change_id --limit 1 2>/dev/null")
+		)[1]
+		if not change or change == "" then return end
 		vim.cmd("DiffviewClose")
-		jj_diffview(jj_dv_rev, jj_dv_root)
+		jj_diffview('latest(change_id("' .. change .. '"))', root)
 	end, { desc = "refresh jj diffview" })
 
 
@@ -215,7 +217,7 @@ if ok then
 			preview = jj_cmd(root, "jj diff -r {1} --git --color=always"),
 			fzf_opts = jj_stack_fzf,
 			actions = {
-				["default"] = function(selected) jj_diffview(jj_change_id(selected), root) end,
+				["default"] = function(selected) jj_diffview(jj_commit_id(selected), root) end,
 			},
 		})
 	end, { desc = "jj stack diffview" })
@@ -233,7 +235,7 @@ if ok then
 				.. " | xargs goreview --diff main --changes-only --depth 4 --short 2>&1"),
 			fzf_opts = jj_stack_fzf,
 			actions = {
-				["default"] = function(selected) jj_diffview(jj_change_id(selected), root) end,
+				["default"] = function(selected) jj_diffview(jj_commit_id(selected), root) end,
 			},
 		})
 	end, { desc = "jj stack goreview" })
