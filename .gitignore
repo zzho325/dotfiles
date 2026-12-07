@@ -15,7 +15,6 @@ codex/.codex/AGENTS.md
 codex/.codex/config.toml
 
 # Rust build artifacts
-orch/target/
 
 # Generated tool binaries
 tools/goreview/goreview

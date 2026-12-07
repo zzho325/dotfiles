@@ -10,4 +10,4 @@ Main packages:
 
 - shell/editor: `zsh`, `nvim`, `tmux`, `ghostty`, `starship`
 - agent configs: `agents`, `claude`, `codex`
-- tools: `orch`, `orderlint`, `goreview`, `notes-cli`
+- tools: `orderlint`, `goreview`, `notes-cli`
