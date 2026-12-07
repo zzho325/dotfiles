@@ -14,6 +14,7 @@ claude/.claude/settings.local.json
 codex/.codex/AGENTS.md
 codex/.codex/config.toml
 zsh/.local/bin/sec
+rex/.config/rex/local.lua
 
 # Generated tool binaries
 tools/goreview/goreview
