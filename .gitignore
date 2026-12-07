@@ -13,8 +13,7 @@ claude/.claude/CLAUDE.md
 claude/.claude/settings.local.json
 codex/.codex/AGENTS.md
 codex/.codex/config.toml
-
-# Rust build artifacts
+zsh/.local/bin/sec
 
 # Generated tool binaries
 tools/goreview/goreview

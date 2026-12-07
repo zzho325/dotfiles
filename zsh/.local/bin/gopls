@@ -1,0 +1,10 @@
+#!/bin/sh
+
+# Use one binary so Claude and Neovim connect to the same automatic daemon.
+gopls_bin="$HOME/.local/share/nvim/mason/bin/gopls"
+if [ ! -x "$gopls_bin" ]; then
+    gopls_bin="$HOME/go/bin/gopls"
+fi
+
+export GOMEMLIMIT="${GOMEMLIMIT:-4GiB}"
+exec "$gopls_bin" -remote=auto "$@"
