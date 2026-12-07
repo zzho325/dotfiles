@@ -13,7 +13,6 @@ dotfiles/
 │       ├── agents/                      # Agent definitions (AGENTS.md)
 │       ├── skills/                      # Claude Code / Codex skills (SKILL.md each)
 │       │   ├── goanalysis/
-│       │   ├── orch-worker/
 │       │   └── playwriter/
 │       └── skills_local/                # Machine-local skills (not stowed)
 ├── claude/          → ~/.claude/        # Claude Code settings, hooks, keybindings
@@ -22,10 +21,12 @@ dotfiles/
 │       ├── hooks/
 │       └── CLAUDE.md
 ├── codex/           → ~/.codex/         # OpenAI Codex config
+├── fonts/                               # Installed by setup.sh (not stowed)
 ├── ghostty/         → ~/.config/ghostty/
 ├── git/             → ~/.config/git/
+├── jj/              → ~/.config/jj/
+├── monitor/                             # Oncall monitor, its own git repo (not stowed)
 ├── nvim/            → ~/.config/nvim/
-├── orch/            → ~/.orch/          # Orchestrator (Rust)
 ├── starship/        → ~/.config/starship/
 ├── tmux/            → ~/.config/tmux/
 ├── tools/                               # Custom dev tools (not stowed)

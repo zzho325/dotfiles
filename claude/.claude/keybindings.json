@@ -186,6 +186,13 @@
         "space": "plugin:toggle",
         "i": "plugin:install"
       }
+    },
+    {
+      "context": "Scroll",
+      "bindings": {
+        "ctrl+b": "scroll:pageUp",
+        "ctrl+f": "scroll:pageDown"
+      }
     }
   ]
 }

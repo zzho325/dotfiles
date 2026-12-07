@@ -141,8 +141,7 @@ if ok then
 	keymap("n", "<leader>gs", fzf.git_status, { desc = "fzf git status" })
 	keymap("n", "<leader>gc", fzf.git_stash, { desc = "fzf git stash" })
 
-	-- jj: open DiffviewOpen for a change using git's X^! (= X^..X) shorthand.
-	local function jj_root()
+	local function repo_root(vcs)
 		local start = vim.fn.getcwd()
 		local bufname = vim.api.nvim_buf_get_name(0)
 		if bufname ~= "" and (vim.fn.filereadable(bufname) == 1 or vim.fn.isdirectory(bufname) == 1) then
@@ -152,21 +151,25 @@ if ok then
 				start = vim.fn.fnamemodify(bufname, ":p:h")
 			end
 		end
-		local root = vim.fn.systemlist("cd " .. vim.fn.shellescape(start) .. " && jj root 2>/dev/null")[1]
-		if not root or root == "" then
-			vim.notify("jj: not in a repo", vim.log.levels.ERROR)
-			return nil
+		for _, tool in ipairs(vcs and { vcs } or { "jj", "git" }) do
+			local cmd = tool == "jj" and "jj root" or "git rev-parse --show-toplevel"
+			local root = vim.fn.systemlist(
+				"cd " .. vim.fn.shellescape(start) .. " && " .. cmd .. " 2>/dev/null"
+			)[1]
+			if vim.v.shell_error == 0 and root and root ~= "" then
+				return root, tool
+			end
 		end
-		return root
+		vim.notify((vcs or "git/jj") .. ": not in a repo", vim.log.levels.ERROR)
 	end
-	local function jj_cmd(root, cmd)
+	local function repo_cmd(root, cmd)
 		return "cd " .. vim.fn.shellescape(root) .. " && " .. cmd
 	end
 	local function jj_diffview(rev, root)
-		root = root or jj_root()
+		root = root or repo_root("jj")
 		if not root then return end
 		local commit = vim.fn.systemlist(
-			jj_cmd(root, "jj log -r '" .. rev .. "' --no-graph -T commit_id --limit 1 2>/dev/null")
+			repo_cmd(root, "jj log -r '" .. rev .. "' --no-graph -T commit_id --limit 1 2>/dev/null")
 		)[1]
 		if commit and commit ~= "" then
 			vim.cmd("lcd " .. vim.fn.fnameescape(root))
@@ -177,19 +180,19 @@ if ok then
 	end
 
 	-- Extract commit ID (first field) from fzf selection.
-	local function jj_commit_id(selected)
+	local function selected_commit(selected)
 		return selected[1]:match("^(%S+)")
 	end
 
 	-- jj stack: first field is the commit ID, used by preview/actions but hidden in FZF.
 	local function jj_stack_cmd(root)
-		return jj_cmd(root, "jj log -r 'main@origin..@' --no-graph"
+		return repo_cmd(root, "jj log -r 'main@origin..@' --no-graph"
 			.. [[ -T 'commit_id ++ " " ++ change_id.shortest() ++ "  "]]
 			.. [[ ++ if(local_bookmarks, local_bookmarks.map(|b| b.name()).join(" ") ++ " ", "")]]
 			.. [[ ++ if(description, description.first_line(), "(no description " ++ change_id.shortest() ++ ")")]]
 			.. [[ ++ "\n"']])
 	end
-	local jj_stack_fzf = {
+	local stack_fzf = {
 		["--preview-window"] = "right,70%",
 		["--with-nth"] = "2..",
 	}
@@ -201,7 +204,7 @@ if ok then
 		if not commit then return end
 		local root = view.adapter.ctx.toplevel
 		local change = vim.fn.systemlist(
-			jj_cmd(root, "jj log -r '" .. commit .. "' --no-graph -T change_id --limit 1 2>/dev/null")
+			repo_cmd(root, "jj log -r '" .. commit .. "' --no-graph -T change_id --limit 1 2>/dev/null")
 		)[1]
 		if not change or change == "" then return end
 		vim.cmd("DiffviewClose")
@@ -210,32 +213,76 @@ if ok then
 
 
 	keymap("n", "<leader>jb", function()
-		local root = jj_root()
+		local root, vcs = repo_root()
 		if not root then return end
-		fzf.fzf_exec(jj_stack_cmd(root), {
-			prompt = "jj change> ",
-			preview = jj_cmd(root, "jj diff -r {1} --git --color=always"),
-			fzf_opts = jj_stack_fzf,
+		if vcs == "jj" then
+			fzf.fzf_exec(jj_stack_cmd(root), {
+				prompt = "jj change> ",
+				preview = repo_cmd(root, "jj diff -r {1} --git --color=always"),
+				fzf_opts = stack_fzf,
+				actions = {
+					["default"] = function(selected) jj_diffview(selected_commit(selected), root) end,
+				},
+			})
+			return
+		end
+
+		local base
+		for _, ref in ipairs({ "origin/HEAD", "origin/main", "origin/master", "main", "master" }) do
+			vim.fn.systemlist({
+				"git", "-C", root, "rev-parse", "--verify", "--quiet", ref .. "^{commit}",
+			})
+			if vim.v.shell_error == 0 then
+				base = ref
+				break
+			end
+		end
+		if not base then
+			vim.notify("git: default branch not found (origin/HEAD, main or master)", vim.log.levels.ERROR)
+			return
+		end
+		local entries = vim.fn.systemlist({
+			"git", "-C", root, "log", "--no-color", "--format=%H %h %s", base .. "..HEAD",
+		})
+		if vim.v.shell_error ~= 0 then
+			vim.notify(table.concat(entries, "\n"), vim.log.levels.ERROR)
+			return
+		end
+		table.insert(entries, 1, "WORKTREE Working changes")
+		fzf.fzf_exec(entries, {
+			prompt = "git change> ",
+			preview = repo_cmd(root, "if [ {1} = WORKTREE ]; then "
+				.. "git diff --color=always HEAD; git status --short; "
+				.. "else git show --color=always --format=fuller {1}; fi"),
+			fzf_opts = stack_fzf,
 			actions = {
-				["default"] = function(selected) jj_diffview(jj_commit_id(selected), root) end,
+				["default"] = function(selected)
+					local commit = selected_commit(selected)
+					vim.cmd("lcd " .. vim.fn.fnameescape(root))
+					if commit == "WORKTREE" then
+						vim.cmd("DiffviewOpen --untracked-files=all")
+					else
+						vim.cmd("DiffviewOpen " .. commit .. "^!")
+					end
+				end,
 			},
 		})
-	end, { desc = "jj stack diffview" })
+	end, { desc = "git/jj stack diffview" })
 	keymap("n", "<leader>jg", function()
-		local root = jj_root()
+		local root = repo_root("jj")
 		if not root then return end
 		fzf.fzf_exec(jj_stack_cmd(root), {
 			prompt = "jj review> ",
-			preview = jj_cmd(root, "jj diff -r {1} --git --color=never"
+			preview = repo_cmd(root, "jj diff -r {1} --git --color=never"
 				.. " | grep '^diff --git' | sed 's|.*b/||'"
 				.. " | grep '\\.go$'"
 				.. " | xargs -I@ dirname @"
 				.. " | sort -u"
 				.. " | sed 's|^|./|; s|$|/...|'"
 				.. " | xargs goreview --diff main --changes-only --depth 4 --short 2>&1"),
-			fzf_opts = jj_stack_fzf,
+			fzf_opts = stack_fzf,
 			actions = {
-				["default"] = function(selected) jj_diffview(jj_commit_id(selected), root) end,
+				["default"] = function(selected) jj_diffview(selected_commit(selected), root) end,
 			},
 		})
 	end, { desc = "jj stack goreview" })

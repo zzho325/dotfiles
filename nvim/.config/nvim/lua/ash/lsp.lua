@@ -58,10 +58,9 @@ function M.setup()
 	})
 
 	vim.lsp.config("gopls", {
-		cmd = { "gopls", "-remote=auto" },
+		cmd = { vim.fn.expand("~/.local/bin/gopls") },
 		cmd_env = {
 			GOFLAGS = "-mod=readonly",
-			GOMEMLIMIT = "6GiB",
 		},
 		filetypes = { "go", "gomod", "gowork", "gotmpl" },
 		root_dir = function(bufnr, on_dir)

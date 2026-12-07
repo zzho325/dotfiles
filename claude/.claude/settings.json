@@ -1,7 +1,9 @@
 {
   "env": {
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
-    "DISABLE_AUTOUPDATER": "1"
+    "DISABLE_AUTOUPDATER": "1",
+    "ANTHROPIC_MODEL": "claude-opus-5-5[1m]",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-4-5"
   },
   "permissions": {
     "allow": [
@@ -96,7 +98,6 @@
       "Bash(gh issue:*)",
       "Bash(gh api:*)",
       "Bash(lazygit:*)",
-      "Bash(orch:*)",
       "Bash(tmux capture-pane:*)",
       "Bash(claude plugins:*)",
       "Bash(CLAUDECODE= claude plugins:*)",
@@ -108,66 +109,138 @@
       "Grep",
       "Skill(design:design)"
     ],
-    "deny": [],
+    "deny": [
+      "Bash(kubectl *)",
+      "Bash(*/kubectl *)",
+      "Bash(sudo *)",
+      "Bash(*/sudo *)",
+      "Bash(sudoedit *)",
+      "Bash(*/sudoedit *)",
+      "Bash(doas *)",
+      "Bash(*/doas *)",
+      "Bash(terraform apply *)",
+      "Bash(terraform * apply *)",
+      "Bash(terraform destroy *)",
+      "Bash(terraform * destroy *)",
+      "Bash(terraform import *)",
+      "Bash(terraform * import *)",
+      "Bash(terraform taint *)",
+      "Bash(terraform * taint *)",
+      "Bash(terraform untaint *)",
+      "Bash(terraform * untaint *)",
+      "Bash(terraform state rm *)",
+      "Bash(terraform * state rm *)",
+      "Bash(terraform state mv *)",
+      "Bash(terraform * state mv *)",
+      "Bash(terraform state push *)",
+      "Bash(terraform * state push *)",
+      "Bash(terraform state replace-provider *)",
+      "Bash(terraform * state replace-provider *)",
+      "Bash(terragrunt apply *)",
+      "Bash(terragrunt * apply *)",
+      "Bash(terragrunt destroy *)",
+      "Bash(terragrunt * destroy *)",
+      "Bash(terragrunt import *)",
+      "Bash(terragrunt * import *)",
+      "Bash(terragrunt taint *)",
+      "Bash(terragrunt * taint *)",
+      "Bash(terragrunt untaint *)",
+      "Bash(terragrunt * untaint *)",
+      "Bash(terragrunt state rm *)",
+      "Bash(terragrunt * state rm *)",
+      "Bash(terragrunt state mv *)",
+      "Bash(terragrunt * state mv *)",
+      "Bash(terragrunt state push *)",
+      "Bash(terragrunt * state push *)",
+      "Bash(terragrunt state replace-provider *)",
+      "Bash(terragrunt * state replace-provider *)",
+      "Bash(helm install *)",
+      "Bash(helm * install *)",
+      "Bash(helm upgrade *)",
+      "Bash(helm * upgrade *)",
+      "Bash(helm uninstall *)",
+      "Bash(helm * uninstall *)",
+      "Bash(helm delete *)",
+      "Bash(helm * delete *)",
+      "Bash(helm rollback *)",
+      "Bash(helm * rollback *)",
+      "Bash(aws * delete-*)",
+      "Bash(aws * *-delete-*)",
+      "Bash(aws * terminate-*)",
+      "Bash(aws * *-terminate-*)",
+      "Bash(aws * deregister-*)",
+      "Bash(aws * *-deregister-*)",
+      "Bash(aws * destroy-*)",
+      "Bash(aws * *-destroy-*)",
+      "Bash(aws * purge-*)",
+      "Bash(aws * *-purge-*)",
+      "Bash(aws * revoke-*)",
+      "Bash(aws * *-revoke-*)",
+      "Bash(aws * detach-*)",
+      "Bash(aws * *-detach-*)",
+      "Bash(aws * disassociate-*)",
+      "Bash(aws * *-disassociate-*)",
+      "Bash(aws * remove-*)",
+      "Bash(aws * *-remove-*)",
+      "Bash(aws * failover-*)",
+      "Bash(aws * *-failover-*)",
+      "Bash(aws s3 rm *)",
+      "Bash(aws * s3 rm *)",
+      "Bash(aws s3 rb *)",
+      "Bash(aws * s3 rb *)",
+      "Bash(aws iam put-role-policy *)",
+      "Bash(aws * iam put-role-policy *)",
+      "Bash(aws iam put-user-policy *)",
+      "Bash(aws * iam put-user-policy *)",
+      "Bash(aws iam put-group-policy *)",
+      "Bash(aws * iam put-group-policy *)",
+      "Bash(aws iam update-assume-role-policy *)",
+      "Bash(aws * iam update-assume-role-policy *)",
+      "Bash(aws ecr batch-delete-image *)",
+      "Bash(aws * ecr batch-delete-image *)",
+      "Bash(aws ecr put-lifecycle-policy *)",
+      "Bash(aws * ecr put-lifecycle-policy *)",
+      "Bash(aws secretsmanager put-secret-value *)",
+      "Bash(aws * secretsmanager put-secret-value *)",
+      "Bash(aws secretsmanager update-secret *)",
+      "Bash(aws * secretsmanager update-secret *)",
+      "Bash(aws kms disable-key *)",
+      "Bash(aws * kms disable-key *)",
+      "Bash(aws kms schedule-key-deletion *)",
+      "Bash(aws * kms schedule-key-deletion *)",
+      "Bash(aws s3 sync *--delete*)",
+      "Bash(aws * s3 sync *--delete*)",
+      "Bash(* --dangerously-skip-permissions*)",
+      "Bash(* --allow-dangerously-skip-permissions*)",
+      "Bash(* --dangerously-bypass-approvals-and-sandbox*)",
+      "Bash(* --dangerously-bypass-hook-trust*)",
+      "Bash(* --yolo*)",
+      "Bash(* --permission-mode*bypassPermissions*)",
+      "Bash(* --sandbox*danger-full-access*)",
+      "Edit(~/.claude/settings.json)",
+      "Edit(~/.claude/settings.local.json)",
+      "Edit(~/.claude/hooks/**)",
+      "Edit(~/.codex/config.toml)",
+      "Edit(~/.codex/hooks.json)",
+      "Edit(~/.codex/rules/**)",
+      "Edit(~/.config/agent-guard/**)",
+      "Edit(//etc/codex/**)"
+    ],
     "defaultMode": "auto"
   },
-  "model": "opus[1m]",
+  "model": "fable",
   "hooks": {
-    "UserPromptSubmit": [
+    "SessionStart": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/hooks/orch-busy-start.sh"
-          }
-        ]
-      }
-    ],
-    "PreToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "~/.claude/hooks/orch-busy-start.sh"
-          }
-        ]
-      }
-    ],
-    "Notification": [
-      {
-        "matcher": "idle_prompt",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "~/.claude/hooks/orch-busy-stop.sh"
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "~/.claude/hooks/orch-busy-stop.sh"
-          }
-        ]
-      }
-    ],
-    "SessionEnd": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "~/.claude/hooks/orch-busy-stop.sh"
+            "command": "/bin/sh -c 'rex __internal session-start --agent claude 2>/dev/null || true'",
+            "timeout": 5
           }
         ]
       }
     ]
-  },
-  "statusLine": {
-    "type": "command",
-    "command": "bash ~/.claude/statusline-command.sh"
   },
   "enabledPlugins": {
     "gopls-lsp@claude-plugins-official": true,
@@ -181,14 +254,26 @@
     ]
   },
   "effortLevel": "high",
+  "modelSettings": {
+    "claude-fable-5-1": {
+      "effortLevel": "medium"
+    },
+    "claude-opus-5-5": {
+      "effortLevel": "medium"
+    }
+  },
+  "advisorModel": "fable",
   "promptSuggestionEnabled": false,
-  "tui": "default",
-  "prefersReducedMotion": true,
+  "autoUpdatesChannel": "latest",
+  "tui": "fullscreen",
+  "prefersReducedMotion": false,
   "skipDangerousModePermissionPrompt": true,
   "theme": "dark-ansi",
   "editorMode": "vim",
   "autoCompactEnabled": false,
+  "showTurnDuration": false,
   "terminalProgressBarEnabled": false,
   "agentPushNotifEnabled": true,
-  "voiceEnabled": true
+  "voiceEnabled": true,
+  "fastMode": true
 }
