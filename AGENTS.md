@@ -12,7 +12,6 @@ dotfiles/
 │   └── .agents/
 │       ├── agents/                      # Agent definitions (AGENTS.md)
 │       ├── skills/                      # Claude Code / Codex skills (SKILL.md each)
-│       │   ├── goanalysis/
 │       │   └── playwriter/
 │       └── skills_local/                # Machine-local skills (not stowed)
 ├── claude/          → ~/.claude/        # Claude Code settings, hooks, keybindings
@@ -30,8 +29,6 @@ dotfiles/
 ├── starship/        → ~/.config/starship/
 ├── tmux/            → ~/.config/tmux/
 ├── tools/                               # Custom dev tools (not stowed)
-│   ├── goreview/
-│   ├── notes-cli/
 │   └── orderlint/
 ├── zellij/          → ~/.config/zellij/
 ├── zsh/             → ~/.config/zsh/
@@ -44,7 +41,7 @@ dotfiles/
 
 ```
 dotfiles/git/.config/git/config  →  ~/.config/git/config
-dotfiles/agents/.agents/skills/goanalysis/  →  ~/.agents/skills/goanalysis
+dotfiles/agents/.agents/skills/playwriter/  →  ~/.agents/skills/playwriter
 ```
 
 ### Skills linkage

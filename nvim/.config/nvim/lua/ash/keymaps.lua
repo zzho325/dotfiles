@@ -268,24 +268,6 @@ if ok then
 			},
 		})
 	end, { desc = "git/jj stack diffview" })
-	keymap("n", "<leader>jg", function()
-		local root = repo_root("jj")
-		if not root then return end
-		fzf.fzf_exec(jj_stack_cmd(root), {
-			prompt = "jj review> ",
-			preview = repo_cmd(root, "jj diff -r {1} --git --color=never"
-				.. " | grep '^diff --git' | sed 's|.*b/||'"
-				.. " | grep '\\.go$'"
-				.. " | xargs -I@ dirname @"
-				.. " | sort -u"
-				.. " | sed 's|^|./|; s|$|/...|'"
-				.. " | xargs goreview --diff main --changes-only --depth 4 --short 2>&1"),
-			fzf_opts = stack_fzf,
-			actions = {
-				["default"] = function(selected) jj_diffview(selected_commit(selected), root) end,
-			},
-		})
-	end, { desc = "jj stack goreview" })
 end
 
 -- Github --

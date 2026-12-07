@@ -17,6 +17,4 @@ zsh/.local/bin/sec
 rex/.config/rex/local.lua
 
 # Generated tool binaries
-tools/goreview/goreview
-tools/notes-cli/notes-cli
 tools/orderlint/orderlint-diff
