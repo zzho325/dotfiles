@@ -5,9 +5,11 @@
 ---------------------------------------------------------------------------
 
 local prefix = "\\"
--- local.lua (untracked) returns { repo = "/path/to/bare/repo" } for \ w.
+-- local.lua (untracked) returns { repo = "/path/to/bare/repo" } for \ w, and optionally
+-- agent_reviews(), a map of PR number to { status = "ready"|"running"|"failed" } for \ g.
 local ok, local_config = pcall(dofile, os.getenv("HOME") .. "/.config/rex/local.lua")
-local repo = ok and local_config.repo or nil
+local_config = ok and local_config or {}
+local repo = local_config.repo
 local codex_bot = "chatgpt-codex-connector"
 
 -- Tools are called by full path because Rex's server has no Homebrew in PATH.
@@ -80,57 +82,86 @@ rex.action {
   end,
 }
 
--- Returns a picker row for the branch's PR, or nil when it has no open PR.
-local function open_pr_item(branch, dir)
-  local res = rex.exec({
-    gh, "pr", "view", branch, "--json",
-    "number,state,url,additions,deletions,changedFiles,statusCheckRollup,reviews",
-  }, { cwd = dir })
-  if not res or not res.ok then return nil end
-  local p = rex.json.decode(res.stdout)
-  if p.state ~= "OPEN" then return nil end
+local pr_fields = [[
+fragment pr on PullRequest {
+  number url additions deletions headRefName
+  reviews(last: 50) { nodes { state author { login } } }
+  reactions(content: THUMBS_UP, first: 20) { nodes { user { login } } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+    ... on CheckRun { status conclusion }
+    ... on StatusContext { state }
+  } } } } } }
+}]]
 
-  local ci = "ci"
-  local pending = false
-  for _, c in ipairs(p.statusCheckRollup or {}) do
-    local done = c.conclusion or c.state
-    if done == "FAILURE" or done == "ERROR" or done == "TIMED_OUT" or done == "CANCELLED" then
-      ci = "✗ ci"
-      break
-    elseif done ~= "SUCCESS" and done ~= "SKIPPED" and done ~= "NEUTRAL" then
-      pending = true
+-- Returns picker rows for the open PRs on branches, fetched in one GitHub request. agent_reviews
+-- maps a PR number to its newest background agent review.
+local function open_pr_items(branches, dir, agent_reviews)
+  local remote = rex.exec({ "git", "remote", "get-url", "origin" }, { cwd = dir })
+  local url = remote and remote.stdout or ""
+  local owner, name = url:match("github%.com[:/]([^/]+)/(.-)%.git%s*$")
+  if not owner or #branches == 0 then return {} end
+
+  local queries = {}
+  for i, branch in ipairs(branches) do
+    table.insert(queries, string.format(
+      "b%d: pullRequests(headRefName: %s, states: OPEN, first: 1) { nodes { ...pr } }",
+      i, rex.json.encode(branch)
+    ))
+  end
+  local query = string.format(
+    "query { repository(owner: %s, name: %s) { %s } }\n%s",
+    rex.json.encode(owner), rex.json.encode(name), table.concat(queries, "\n"), pr_fields
+  )
+  local res = rex.exec({ gh, "api", "graphql", "-f", "query=" .. query }, { cwd = dir })
+  if not res or not res.ok then error(res and res.stderr or "gh not found", 0) end
+  local repo = rex.json.decode(res.stdout).data.repository
+
+  local items = {}
+  for i in ipairs(branches) do
+    local p = (repo["b" .. i] or {}).nodes and repo["b" .. i].nodes[1]
+    if p then
+      local ci, pending = "ci", false
+      local commit = p.commits.nodes[1]
+      local rollup = commit and commit.commit.statusCheckRollup
+      local checks = rollup and rollup.contexts.nodes or {}
+      for _, c in ipairs(checks) do
+        local done = c.conclusion or c.state
+        if done == "FAILURE" or done == "ERROR" or done == "TIMED_OUT"
+          or done == "CANCELLED" then
+          ci = "✗ ci"
+          break
+        elseif done ~= "SUCCESS" and done ~= "SKIPPED" and done ~= "NEUTRAL" then
+          pending = true
+        end
+      end
+      if ci == "ci" and not pending and #checks > 0 then ci = "✓ ci" end
+
+      local agent_status = (agent_reviews[p.number] or {}).status
+      local agent = ({ ready = "✓ agent", running = "… agent", failed = "✗ agent" })[agent_status]
+        or "agent"
+
+      local codex, review = "codex", "review"
+      for _, r in ipairs(p.reviews.nodes) do
+        if r.state == "APPROVED" then review = "✓ review" end
+        if r.author and r.author.login:find(codex_bot, 1, true) and r.state == "COMMENTED" then
+          codex = "! codex"
+        end
+      end
+      for _, r in ipairs(p.reactions.nodes) do
+        if codex == "codex" and r.user and r.user.login:find(codex_bot, 1, true) then
+          codex = "✓ codex"
+        end
+      end
+
+      table.insert(items, {
+        id = p.url,
+        title = "#" .. p.number .. "  " .. p.headRefName,
+        detail = string.format("+%d/-%d", p.additions, p.deletions),
+        subtitle = table.concat({ ci, agent, codex, review }, " · "),
+      })
     end
   end
-  if ci == "ci" and not pending and #(p.statusCheckRollup or {}) > 0 then
-    ci = "✓ ci"
-  end
-
-  local codex, review = "codex", "review"
-  for _, r in ipairs(p.reviews or {}) do
-    if r.state == "APPROVED" then review = "✓ review" end
-    if r.author.login:find(codex_bot, 1, true) and r.state == "COMMENTED" then
-      codex = "! codex"
-    end
-  end
-  if codex == "codex" then
-    local reactions = rex.exec({
-      gh, "api", "repos/{owner}/{repo}/issues/" .. p.number .. "/reactions",
-      "--jq", ".[] | select(.content == \"+1\") | .user.login",
-    }, { cwd = dir })
-    if reactions and reactions.ok and reactions.stdout:find(codex_bot, 1, true) then
-      codex = "✓ codex"
-    end
-  end
-
-  return {
-    id = p.url,
-    title = "#" .. p.number,
-    detail = branch,
-    subtitle = string.format(
-      "%s · %s · %s   +%d/-%d %d files",
-      ci, codex, review, p.additions, p.deletions, p.changedFiles
-    ),
-  }
+  return items
 end
 
 rex.action {
@@ -165,14 +196,52 @@ rex.action {
       end
     end
 
-    local items, seen = {}, {}
+    local agent_reviews = local_config.agent_reviews and local_config.agent_reviews() or {}
+
+    local unique, seen = {}, {}
     for _, branch in ipairs(branches) do
-      local item = not seen[branch] and open_pr_item(branch, dir)
+      if not seen[branch] then table.insert(unique, branch) end
       seen[branch] = true
-      if item then table.insert(items, item) end
     end
+    local items = open_pr_items(unique, dir, agent_reviews)
     local url = rex.ui.pick { title = "PRs", items = items }
     if url then rex.exec { "open", url } end
+  end,
+}
+
+-- Panes are numbered like tmux's display-panes: top to bottom, then left to right.
+rex.action {
+  name = "focus_pane",
+  title = "Focus Pane by Number",
+  args = { index = "integer" },
+  run = function(ctx, args)
+    local view, err = rex.session.view { session_id = ctx.session_id }
+    if not view then error(err, 0) end
+    local panes = {}
+    local function collect(node)
+      if node.block_id and node.rect then
+        table.insert(panes, node)
+      end
+      if node.split then
+        collect(node.split.before)
+        collect(node.split.after)
+      end
+    end
+    for _, w in ipairs(view.windows or {}) do
+      if w.window_id == view.active_window_id then
+        for _, layer in ipairs(w.layers or {}) do
+          if layer.kind == "tiled" and layer.layout then collect(layer.layout) end
+        end
+      end
+    end
+    table.sort(panes, function(a, b)
+      if a.rect[2] ~= b.rect[2] then return a.rect[2] < b.rect[2] end
+      return a.rect[1] < b.rect[1]
+    end)
+    local pane = panes[args.index]
+    if pane then
+      rex.session.focus_block { session_id = ctx.session_id, block_id = pane.block_id }
+    end
   end,
 }
 
@@ -199,6 +268,7 @@ bind("shift+0", "session.next")
 -- Tabs (tmux windows)
 bind("c", "client.tab.new")
 bind("n", "client.tab.next")
+bind("p", "client.tab.previous")
 bind("tab", "client.navigate.back")
 bind(",", "client.tab.rename")
 bind("shift+7", "client.tab.close")
@@ -216,7 +286,9 @@ bind("j", "pane.focus", { direction = "down" })
 bind("k", "pane.focus", { direction = "up" })
 bind("l", "pane.focus", { direction = "right" })
 bind("space", "pane.focus_previous")
-bind("q", "pane.go_to")
+for index = 1, 9 do
+  bind("q>" .. index, "focus_pane", { index = index })
+end
 bind("x", "client.close")
 bind("z", "pane.zoom")
 
@@ -240,5 +312,5 @@ for key, action in pairs(pane_layout) do
 end
 
 -- Popups
-bind("p", "popup")
+bind("shift+p", "popup")
 bind("m", "popup", { command = { "zsh", "-lc", "source ~/.envrc && ~/bin/monitor" } })
