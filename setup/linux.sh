@@ -162,7 +162,7 @@ log "Stowing configs..."
 rm -f "$HOME/.zshrc" "$HOME/.gitconfig"
 
 # The hardlinked SKILL.md copies made below would block a re-stow; they are recreated after it.
-find "$HOME/.agents/skills" -name SKILL.md -type f -links +1 -delete 2>/dev/null || true
+find "$HOME/.agents" -name SKILL.md -type f -links +1 -delete 2>/dev/null || true
 stow --adopt --no-folding -d "$DOTFILES" -t "$HOME" \
   zsh tmux starship git nvim jj claude codex agents
 
