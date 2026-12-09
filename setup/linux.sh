@@ -74,12 +74,10 @@ if ! command -v nvim &>/dev/null; then
   else
     NVIM_URL="https://github.com/neovim/neovim/releases/download/stable/nvim-linux-x86_64.tar.gz"
   fi
-  curl -fsSL "$NVIM_URL" | tar xz -C /tmp
-  mv /tmp/nvim-linux-*/bin/nvim "$LOCAL_BIN/nvim"
-  mkdir -p "$HOME/.local/share"
-  rm -rf "$HOME/.local/share/nvim-runtime"
-  mv /tmp/nvim-linux-*/share/nvim "$HOME/.local/share/nvim-runtime"
-  rm -rf /tmp/nvim-linux-*
+  # Kept whole so nvim finds its runtime next to the binary, with no VIMRUNTIME needed.
+  rm -rf "$HOME/.local/share/nvim-dist" && mkdir -p "$HOME/.local/share/nvim-dist"
+  curl -fsSL "$NVIM_URL" | tar xz -C "$HOME/.local/share/nvim-dist" --strip-components=1
+  ln -sf "$HOME/.local/share/nvim-dist/bin/nvim" "$LOCAL_BIN/nvim"
 fi
 
 if ! command -v direnv &>/dev/null; then
@@ -124,13 +122,14 @@ if sudo -n true 2>/dev/null && command -v dnf &>/dev/null; then
   sudo dnf install -y -q perl nodejs wget tree >/dev/null
 fi
 
-# Claude Code and Codex from npm, into ~/.local so a global install needs no sudo. Codex's bare
-# release binary lacks the package files its CLI needs.
+# Claude Code and Codex from npm. A ~/.local global prefix keeps installs and their self-updaters
+# sudo-free; Codex's bare release binary lacks the package files its CLI needs.
 if command -v npm &>/dev/null; then
+  npm config set prefix "$HOME/.local"
   for pkg in claude:@anthropic-ai/claude-code codex:@openai/codex; do
     if [ ! -x "$HOME/.local/bin/${pkg%%:*}" ]; then
       log "Installing ${pkg%%:*}..."
-      npm install -g --silent --prefix "$HOME/.local" "${pkg#*:}"
+      npm install -g --silent "${pkg#*:}@latest"
     fi
   done
 fi
@@ -161,8 +160,12 @@ log "Stowing configs..."
 
 rm -f "$HOME/.zshrc" "$HOME/.gitconfig"
 
-# The hardlinked SKILL.md copies made below would block a re-stow; they are recreated after it.
-find "$HOME/.agents" -name SKILL.md -type f -links +1 -delete 2>/dev/null || true
+# The SKILL.md copies hardlinked below would block a re-stow, and --adopt would pull a stale copy
+# back over an updated skill, so remove each dotfiles skill's copy first; they are recreated after.
+for src in "$DOTFILES"/agents/.agents/skills*/*/SKILL.md; do
+  dst="$HOME/.agents/${src#"$DOTFILES"/agents/.agents/}"
+  [ -f "$dst" ] && [ ! -L "$dst" ] && [ "$(realpath "$dst")" != "$(realpath "$src")" ] && rm "$dst"
+done
 stow --adopt --no-folding -d "$DOTFILES" -t "$HOME" \
   zsh tmux starship git nvim jj claude codex agents
 
@@ -187,7 +190,6 @@ fi
 # ── 4. Machine-local shell config ───────────────────────────────────────────
 cat > "$HOME/.zsh_local" << 'LOCALEOF'
 [ -n "$TMUX" ] && export TERM=screen-256color
-export VIMRUNTIME="$HOME/.local/share/nvim-runtime/runtime"
 LOCALEOF
 
 # Every shell needs these tools before .zshrc runs (it hooks direnv and starship), so PATH goes in

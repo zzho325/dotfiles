@@ -33,6 +33,12 @@ echo "✔ Fonts installed"
 # Stow application configs
 if command -v stow >/dev/null; then
   cd "$HOME/dotfiles"
+  # The SKILL.md copies hardlinked below would block a re-stow, and --adopt would pull a stale copy
+  # back over an updated skill, so remove each dotfiles skill's copy first; they are recreated after.
+  for src in "$HOME"/dotfiles/agents/.agents/skills*/*/SKILL.md; do
+    dst="$HOME/.agents/${src#"$HOME"/dotfiles/agents/.agents/}"
+    [ -f "$dst" ] && [ ! -L "$dst" ] && [ "$(realpath "$dst")" != "$(realpath "$src")" ] && rm "$dst"
+  done
   stow --adopt --no-folding zsh nvim git jj starship ghostty zellij tmux claude agents codex --target="$HOME"
   echo "✔ Stowed all dotfiles into $HOME"
 else
