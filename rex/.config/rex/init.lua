@@ -291,6 +291,7 @@ for index = 1, 9 do
 end
 bind("x", "client.close")
 bind("z", "pane.zoom")
+bind("shift+1", "pane.move_to_new_tab")
 
 -- Pane resize and move; repeat mode (\ ctrl+r, leave with enter or escape)
 -- stands in for tmux's bind -r.
