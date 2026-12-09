@@ -10,6 +10,15 @@ _theme_mtime=
 
 # _update_theme reruns `defaults read` only after the global prefs file changes.
 _update_theme() {
+  # Without macOS appearance prefs (Linux), pick the variant from THEME, defaulting to light.
+  if [[ ! -e $_theme_prefs ]]; then
+    if [[ $THEME == dark ]]; then
+      export FZF_DEFAULT_OPTS="$_fzf_base_opts $_fzf_dark" BAT_THEME="rose-pine"
+    else
+      export FZF_DEFAULT_OPTS="$_fzf_base_opts $_fzf_light" BAT_THEME="rose-pine-dawn"
+    fi
+    return
+  fi
   local -a mtime
   zstat -A mtime +mtime "$_theme_prefs" 2>/dev/null
   [[ $mtime == $_theme_mtime ]] && return
