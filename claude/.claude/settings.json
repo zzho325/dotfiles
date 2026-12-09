@@ -228,7 +228,7 @@
     ],
     "defaultMode": "auto"
   },
-  "model": "fable",
+  "model": "opus",
   "hooks": {
     "SessionStart": [
       {
@@ -263,6 +263,7 @@
     }
   },
   "advisorModel": "fable",
+  "fastMode": true,
   "promptSuggestionEnabled": false,
   "autoUpdatesChannel": "latest",
   "tui": "fullscreen",
@@ -274,6 +275,5 @@
   "showTurnDuration": false,
   "terminalProgressBarEnabled": false,
   "agentPushNotifEnabled": true,
-  "voiceEnabled": true,
-  "fastMode": true
+  "voiceEnabled": true
 }

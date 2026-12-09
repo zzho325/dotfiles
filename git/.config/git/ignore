@@ -4,3 +4,5 @@
 .cookie
 notes*.md
 .envrc
+
+**/.claude/settings.local.json
