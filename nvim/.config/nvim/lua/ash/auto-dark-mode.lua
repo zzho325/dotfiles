@@ -3,6 +3,13 @@ require("rose-pine").setup({
 	dark_variant = "main", -- use “moon” when background = dark
 })
 
+-- Without macOS appearance (a Linux devbox has no desktop to ask), follow THEME like zsh does.
+if vim.fn.has("mac") == 0 then
+	vim.opt.background = vim.env.THEME == "dark" and "dark" or "light"
+	vim.cmd("colorscheme rose-pine")
+	return
+end
+
 -- apply once for initial colorscheme
 vim.cmd("colorscheme rose-pine")
 
